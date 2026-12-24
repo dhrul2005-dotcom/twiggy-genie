@@ -195,8 +195,22 @@ export default function HomePage() {
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState("");
   const [cart, setCart] = useState<CartData | null>(null);
+  const [busyDishId, setBusyDishId] = useState<string | null>(null);
+  const [clearingCart, setClearingCart] = useState(false);
   const [pendingPreview, setPendingPreview] = useState<PreviewData | null>(null);
   const [activeOrder, setActiveOrder] = useState<OrderData | null>(null);
+
+  // Edit profile modal state
+  const [editOpen, setEditOpen] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editCity, setEditCity] = useState("Bengaluru");
+  const [editAddress, setEditAddress] = useState("");
+  const [editDiet, setEditDiet] = useState<DietType>("veg");
+  const [editAllergens, setEditAllergens] = useState<string[]>([]);
+  const [editBudget, setEditBudget] = useState("500");
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState("");
+  const [profileNotice, setProfileNotice] = useState("");
 
   useEffect(() => {
     const saved = localStorage.getItem(TOKEN_KEY);
@@ -271,6 +285,69 @@ export default function HomePage() {
     }
   }
 
+  function openEditProfile() {
+    if (!user) return;
+    setEditName(user.name);
+    setEditCity(user.city);
+    setEditAddress(user.address || "");
+    setEditDiet(user.diet);
+    setEditAllergens([...user.allergens]);
+    setEditBudget(String(user.budget));
+    setEditError("");
+    setProfileNotice("");
+    setEditOpen(true);
+  }
+
+  function toggleEditAllergen(item: string) {
+    setEditAllergens((prev) =>
+      prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]
+    );
+  }
+
+  async function handleSaveProfile(e: FormEvent) {
+    e.preventDefault();
+    if (!token) return;
+    setEditError("");
+    setEditSaving(true);
+    try {
+      const updatedUser = await apiRequest<UserProfile>(
+        "/api/profile",
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: editName.trim() || "Twiggy User",
+            city: editCity,
+            address: editAddress.trim() || null,
+            diet: editDiet,
+            allergens: editAllergens,
+            budget: Number(editBudget) || 0,
+          }),
+        },
+        token
+      );
+      setUser(updatedUser);
+      // Cancel any pending order preview whenever profile changes.
+      setPendingPreview(null);
+      // Re-check cart against the updated diet/allergens.
+      const freshCart = await apiRequest<CartData>("/api/cart", {}, token);
+      setCart(freshCart);
+      setEditOpen(false);
+
+      if (freshCart.safety_issues.length > 0) {
+        const count = new Set(freshCart.safety_issues.map((s) => s.dish_id)).size;
+        setProfileNotice(
+          `Profile saved. ${count} item${count === 1 ? "" : "s"} in your cart no longer match your profile — marked below so you can remove ${count === 1 ? "it" : "them"}.`
+        );
+      } else {
+        setProfileNotice("Profile saved.");
+      }
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "Could not save profile.");
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
   async function handleLogout() {
     if (token) {
       try {
@@ -338,7 +415,48 @@ export default function HomePage() {
   }
 
   async function handleCartQty(dishId: string, quantity: number) {
-    if (!token) return;
+    if (!token || !cart || busyDishId || clearingCart) return;
+    setChatError("");
+    const prevCart = cart;
+    const prevPreview = pendingPreview;
+
+    // Optimistic UI update: reflect the change immediately.
+    const nextItems =
+      quantity <= 0
+        ? cart.items.filter((it) => it.dish_id !== dishId)
+        : cart.items.map((it) =>
+            it.dish_id === dishId
+              ? { ...it, quantity, line_total: it.unit_price * quantity }
+              : it
+          );
+    const nextTotal = nextItems.reduce((sum, it) => sum + it.line_total, 0);
+    const nextCount = nextItems.reduce((sum, it) => sum + it.quantity, 0);
+    setCart(
+      nextItems.length === 0
+        ? {
+            restaurant: null,
+            items: [],
+            item_count: 0,
+            total_amount: 0,
+            eta_minutes: null,
+            distance_km: null,
+            budget: cart.budget,
+            budget_exceeded: false,
+            requires_high_value_confirm: false,
+            safety_issues: [],
+          }
+        : {
+            ...cart,
+            items: nextItems,
+            item_count: nextCount,
+            total_amount: nextTotal,
+            budget_exceeded: nextTotal > cart.budget,
+            requires_high_value_confirm: nextTotal > 2000,
+          }
+    );
+    setPendingPreview(null);
+    setBusyDishId(dishId);
+
     try {
       const updated = await apiRequest<CartData>(
         `/api/cart/items/${dishId}`,
@@ -346,20 +464,48 @@ export default function HomePage() {
         token
       );
       setCart(updated);
-      setPendingPreview(null);
     } catch (err) {
+      // Undo immediately if the server refuses.
+      setCart(prevCart);
+      setPendingPreview(prevPreview);
       setChatError(err instanceof Error ? err.message : "Could not update cart.");
+    } finally {
+      setBusyDishId(null);
     }
   }
 
   async function handleClearCart() {
-    if (!token) return;
+    if (!token || !cart || clearingCart || busyDishId) return;
+    setChatError("");
+    const prevCart = cart;
+    const prevPreview = pendingPreview;
+
+    // Optimistic UI update: clear immediately.
+    setCart({
+      restaurant: null,
+      items: [],
+      item_count: 0,
+      total_amount: 0,
+      eta_minutes: null,
+      distance_km: null,
+      budget: cart.budget,
+      budget_exceeded: false,
+      requires_high_value_confirm: false,
+      safety_issues: [],
+    });
+    setPendingPreview(null);
+    setClearingCart(true);
+
     try {
       const updated = await apiRequest<CartData>("/api/cart", { method: "DELETE" }, token);
       setCart(updated);
-      setPendingPreview(null);
     } catch (err) {
+      // Undo immediately if the server refuses.
+      setCart(prevCart);
+      setPendingPreview(prevPreview);
       setChatError(err instanceof Error ? err.message : "Could not clear cart.");
+    } finally {
+      setClearingCart(false);
     }
   }
 
@@ -546,11 +692,145 @@ export default function HomePage() {
             Allergens: {user.allergens.length ? user.allergens.join(", ") : "none"}
           </span>
           <span className="pill">Budget: ₹{user.budget}</span>
+          <button type="button" className="btn btn-secondary" onClick={openEditProfile}>
+            Edit profile
+          </button>
           <button type="button" className="btn btn-secondary" onClick={handleLogout}>
             Log out
           </button>
         </div>
       </header>
+
+      {profileNotice && (
+        <div
+          className={`alert ${
+            cart && cart.safety_issues.length > 0 ? "alert-warn" : "alert-ok"
+          } notice-bar`}
+        >
+          <span>{profileNotice}</span>
+          <button
+            type="button"
+            className="notice-close"
+            onClick={() => setProfileNotice("")}
+            aria-label="Dismiss"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {editOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Edit profile">
+          <div className="modal-card">
+            <div className="panel-header" style={{ padding: "0 0 12px", borderBottom: "1px solid var(--border)" }}>
+              <span>Edit profile</span>
+              <button
+                type="button"
+                className="notice-close"
+                onClick={() => setEditOpen(false)}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSaveProfile} style={{ marginTop: 14 }}>
+              <div className="field">
+                <label htmlFor="edit-name">Name</label>
+                <input
+                  id="edit-name"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                />
+              </div>
+
+              <div className="row-2">
+                <div className="field">
+                  <label htmlFor="edit-city">City</label>
+                  <select
+                    id="edit-city"
+                    value={editCity}
+                    onChange={(e) => setEditCity(e.target.value)}
+                  >
+                    {CITIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="edit-diet">Diet</label>
+                  <select
+                    id="edit-diet"
+                    value={editDiet}
+                    onChange={(e) => setEditDiet(e.target.value as DietType)}
+                  >
+                    <option value="veg">Veg</option>
+                    <option value="jain">Jain</option>
+                    <option value="eggetarian">Eggetarian</option>
+                    <option value="nonveg">Non-veg</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="row-2">
+                <div className="field">
+                  <label htmlFor="edit-budget">Default Budget (₹)</label>
+                  <input
+                    id="edit-budget"
+                    type="number"
+                    min={0}
+                    value={editBudget}
+                    onChange={(e) => setEditBudget(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="edit-address">Address (optional)</label>
+                  <input
+                    id="edit-address"
+                    value={editAddress}
+                    onChange={(e) => setEditAddress(e.target.value)}
+                    placeholder="Defaults to city centre"
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label>Allergens to block</label>
+                <div className="checkbox-grid">
+                  {ALLERGENS.map((item) => (
+                    <label key={item} className="checkbox-item">
+                      <input
+                        type="checkbox"
+                        checked={editAllergens.includes(item)}
+                        onChange={() => toggleEditAllergen(item)}
+                      />
+                      <span>{item.replaceAll("_", " ")}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {editError && <div className="alert alert-err">{editError}</div>}
+
+              <div className="preview-actions" style={{ justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={editSaving}
+                  onClick={() => setEditOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={editSaving}>
+                  {editSaving ? "Saving..." : "Save profile"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <main className="workspace">
         <section className="panel">
@@ -680,8 +960,19 @@ export default function HomePage() {
             <div className="panel-header">
               <span>Live Cart ({cart?.item_count ?? 0})</span>
               {cart && cart.items.length > 0 && (
-                <button type="button" className="btn btn-secondary" onClick={handleClearCart}>
-                  Clear
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={clearingCart || busyDishId !== null}
+                  onClick={handleClearCart}
+                >
+                  {clearingCart ? (
+                    <span className="btn-inline-spin">
+                      <span className="spinner" /> Clearing...
+                    </span>
+                  ) : (
+                    "Clear"
+                  )}
                 </button>
               )}
             </div>
@@ -694,34 +985,70 @@ export default function HomePage() {
                     <strong>{cart.restaurant?.name}</strong> · {cart.restaurant?.city}
                     {cart.eta_minutes ? ` · ETA ${cart.eta_minutes} mins` : ""}
                   </div>
-                  {cart.items.map((item) => (
-                    <div className="cart-item" key={item.dish_id}>
-                      <div>
-                        <div style={{ fontWeight: 600 }}>{item.name}</div>
-                        <div className="muted">
-                          ₹{item.unit_price} · {item.veg_type}
-                          {item.jain_friendly ? " · Jain" : ""}
+                  {cart.items.map((item) => {
+                    const itemIssues = cart.safety_issues.filter(
+                      (s) => s.dish_id === item.dish_id
+                    );
+                    const isBlocked = itemIssues.length > 0;
+                    return (
+                      <div
+                        className={`cart-item ${isBlocked ? "cart-item-blocked" : ""}`}
+                        key={item.dish_id}
+                      >
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontWeight: 600 }}>
+                            {item.name}{" "}
+                            {isBlocked && <span className="badge badge-error">Not allowed</span>}
+                          </div>
+                          <div className="muted">
+                            ₹{item.unit_price} · {item.veg_type}
+                            {item.jain_friendly ? " · Jain" : ""}
+                          </div>
+                          {itemIssues.map((issue, idx) => (
+                            <div className="tool-reason" key={idx} style={{ marginTop: 4 }}>
+                              {issue.message}
+                            </div>
+                          ))}
+                          {isBlocked && (
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              style={{ marginTop: 6, padding: "4px 9px", fontSize: "0.78rem" }}
+                              disabled={busyDishId === item.dish_id || clearingCart}
+                              onClick={() => handleCartQty(item.dish_id, 0)}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                        <div className="qty-controls">
+                          <button
+                            type="button"
+                            className="qty-btn"
+                            disabled={busyDishId === item.dish_id || clearingCart}
+                            onClick={() => handleCartQty(item.dish_id, item.quantity - 1)}
+                          >
+                            -
+                          </button>
+                          <span className="qty-value">
+                            {busyDishId === item.dish_id ? (
+                              <span className="spinner" aria-label="Saving" />
+                            ) : (
+                              item.quantity
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            className="qty-btn"
+                            disabled={busyDishId === item.dish_id || clearingCart || isBlocked}
+                            onClick={() => handleCartQty(item.dish_id, item.quantity + 1)}
+                          >
+                            +
+                          </button>
                         </div>
                       </div>
-                      <div className="qty-controls">
-                        <button
-                          type="button"
-                          className="qty-btn"
-                          onClick={() => handleCartQty(item.dish_id, item.quantity - 1)}
-                        >
-                          -
-                        </button>
-                        <span>{item.quantity}</span>
-                        <button
-                          type="button"
-                          className="qty-btn"
-                          onClick={() => handleCartQty(item.dish_id, item.quantity + 1)}
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {cart.budget_exceeded && (
                     <div className="alert alert-warn">
                       Above your default budget of ₹{cart.budget}.

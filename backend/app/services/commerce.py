@@ -437,18 +437,18 @@ def update_cart_item(
     quantity: int,
 ) -> dict[str, Any]:
     normalized_id = dish_id.strip().upper()
-    row = db.execute(
-        select(CartItem)
-        .options(joinedload(CartItem.dish).joinedload(Dish.restaurant))
-        .where(CartItem.user_id == user.id, CartItem.dish_id == normalized_id)
-    ).scalar_one_or_none()
+    rows = _load_cart_rows(db, user.id)
+    row = next((r for r in rows if r.dish_id == normalized_id), None)
     if row is None:
         raise CommerceError(404, "cart_item_not_found", f"Dish '{dish_id}' is not in your cart.")
 
     if quantity <= 0:
+        remaining = [r for r in rows if r.dish_id != normalized_id]
+        # Build summary before commit so SQLAlchemy does not re-query expired objects.
+        summary = _build_cart_summary(user, remaining)
         db.delete(row)
         db.commit()
-        return view_cart(db, user)
+        return summary
 
     violations = find_dish_violations(user, row.dish, row.dish.restaurant)
     if violations:
@@ -461,29 +461,30 @@ def update_cart_item(
         )
 
     row.quantity = quantity
+    # Build summary before commit so SQLAlchemy does not re-query user/cart_items.
+    summary = _build_cart_summary(user, rows)
     db.commit()
-    return view_cart(db, user)
+    return summary
 
 
 def remove_from_cart(db: Session, user: User, dish_id: str) -> dict[str, Any]:
     normalized_id = dish_id.strip().upper()
-    row = db.scalar(
-        select(CartItem).where(
-            CartItem.user_id == user.id,
-            CartItem.dish_id == normalized_id,
-        )
-    )
+    rows = _load_cart_rows(db, user.id)
+    row = next((r for r in rows if r.dish_id == normalized_id), None)
     if row is None:
         raise CommerceError(404, "cart_item_not_found", f"Dish '{dish_id}' is not in your cart.")
+    remaining = [r for r in rows if r.dish_id != normalized_id]
+    summary = _build_cart_summary(user, remaining)
     db.delete(row)
     db.commit()
-    return view_cart(db, user)
+    return summary
 
 
 def clear_cart(db: Session, user: User) -> dict[str, Any]:
+    summary = _build_cart_summary(user, [])
     db.execute(delete(CartItem).where(CartItem.user_id == user.id))
     db.commit()
-    return view_cart(db, user)
+    return summary
 
 
 def preview_order(db: Session, user: User) -> dict[str, Any]:

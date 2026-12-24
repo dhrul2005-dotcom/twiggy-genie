@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.models import AuthToken, User
@@ -87,7 +88,11 @@ def get_auth_token_record(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    token_row = db.get(AuthToken, hash_token(credentials.credentials))
+    token_row = db.execute(
+        select(AuthToken)
+        .options(joinedload(AuthToken.user))
+        .where(AuthToken.token_hash == hash_token(credentials.credentials))
+    ).scalar_one_or_none()
     if token_row is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -111,13 +116,11 @@ def get_auth_token_record(
 
 def get_current_user(
     token_row: AuthToken = Depends(get_auth_token_record),
-    db: Session = Depends(get_db),
 ) -> User:
-    user = db.get(User, token_row.user_id)
-    if user is None:
+    if token_row.user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found for this token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return user
+    return token_row.user
