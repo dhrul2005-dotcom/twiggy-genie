@@ -5,9 +5,11 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Dish, Restaurant
 from app.routers.auth import router as auth_router
+from app.routers.commerce import router as commerce_router
 
-app = FastAPI(title="Twiggy Genie API", version="0.2.0")
+app = FastAPI(title="Twiggy Genie API", version="0.3.0")
 app.include_router(auth_router)
+app.include_router(commerce_router)
 
 
 @app.get("/")

@@ -9,6 +9,67 @@ CITY_CENTRES: dict[str, tuple[float, float]] = {
     "Pune": (18.5204, 73.8567),
 }
 
+# Exact allergen names present in data/dishes.json and data/intents.json:
+# dairy, egg, gluten, peanut, shellfish, soy, tree_nut
+CANONICAL_ALLERGENS = frozenset(
+    {"dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"}
+)
+
+# Maps user/plural/synonym variants to one or more canonical dataset allergen names.
+ALLERGEN_ALIASES: dict[str, tuple[str, ...]] = {
+    "dairy": ("dairy",),
+    "milk": ("dairy",),
+    "lactose": ("dairy",),
+    "cheese": ("dairy",),
+    "butter": ("dairy",),
+    "ghee": ("dairy",),
+    "cream": ("dairy",),
+    "curd": ("dairy",),
+    "yogurt": ("dairy",),
+    "yoghurt": ("dairy",),
+    "egg": ("egg",),
+    "eggs": ("egg",),
+    "gluten": ("gluten",),
+    "wheat": ("gluten",),
+    "maida": ("gluten",),
+    "peanut": ("peanut",),
+    "peanuts": ("peanut",),
+    "groundnut": ("peanut",),
+    "groundnuts": ("peanut",),
+    "shellfish": ("shellfish",),
+    "shrimp": ("shellfish",),
+    "shrimps": ("shellfish",),
+    "prawn": ("shellfish",),
+    "prawns": ("shellfish",),
+    "crab": ("shellfish",),
+    "crabs": ("shellfish",),
+    "lobster": ("shellfish",),
+    "lobsters": ("shellfish",),
+    "soy": ("soy",),
+    "soya": ("soy",),
+    "soybean": ("soy",),
+    "soybeans": ("soy",),
+    "soyabean": ("soy",),
+    "soyabeans": ("soy",),
+    "tree_nut": ("tree_nut",),
+    "tree_nuts": ("tree_nut",),
+    "treenut": ("tree_nut",),
+    "treenuts": ("tree_nut",),
+    "almond": ("tree_nut",),
+    "almonds": ("tree_nut",),
+    "cashew": ("tree_nut",),
+    "cashews": ("tree_nut",),
+    "walnut": ("tree_nut",),
+    "walnuts": ("tree_nut",),
+    "pistachio": ("tree_nut",),
+    "pistachios": ("tree_nut",),
+    "hazelnut": ("tree_nut",),
+    "hazelnuts": ("tree_nut",),
+    # Generic "nut" / "nuts" safely blocks both peanut and tree_nut.
+    "nut": ("peanut", "tree_nut"),
+    "nuts": ("peanut", "tree_nut"),
+}
+
 _CITY_LOOKUP = {city.lower(): city for city in CITY_CENTRES}
 
 
@@ -38,12 +99,23 @@ def resolve_address_and_coords(
     return final_address, final_lat, final_lng
 
 
+def _allergen_key(raw: str) -> str:
+    # Normalize whitespace, hyphens, and case: "Tree-Nuts " -> "tree_nuts"
+    return "_".join(raw.strip().lower().replace("-", " ").replace("_", " ").split())
+
+
 def normalize_allergens(allergens: list[str]) -> list[str]:
+    """Normalize allergen strings to canonical dataset names (e.g. peanuts -> peanut)."""
     seen: set[str] = set()
     result: list[str] = []
     for item in allergens:
-        cleaned = item.strip().lower()
-        if cleaned and cleaned not in seen:
-            seen.add(cleaned)
-            result.append(cleaned)
+        key = _allergen_key(item)
+        if not key:
+            continue
+        mapped = ALLERGEN_ALIASES.get(key)
+        targets = mapped if mapped is not None else (key,)
+        for target in targets:
+            if target not in seen:
+                seen.add(target)
+                result.append(target)
     return result
