@@ -18,7 +18,7 @@ const ORDER_STEPS = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DEL
 const TOKEN_KEY = "twiggy_genie_token";
 
 function renderInline(text: string) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+  const parts = text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g);
   return parts.map((part, i) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return <strong key={i}>{part.slice(2, -2)}</strong>;
@@ -33,8 +33,71 @@ function renderInline(text: string) {
     if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
       return <em key={i}>{part.slice(1, -1)}</em>;
     }
-    return <span key={i}>{part}</span>;
+    return <span key={i}>{part.replaceAll("**", "")}</span>;
   });
+}
+
+function summarizeToolCall(tc: ToolCallTrace): { label: string; reason?: string } {
+  const res = tc.result || {};
+  const args = tc.args || {};
+  const errMessage =
+    tc.status !== "ok" && typeof res.message === "string" ? res.message : undefined;
+
+  switch (tc.tool) {
+    case "search_restaurants": {
+      if (tc.status !== "ok") return { label: "Couldn't search restaurants", reason: errMessage };
+      const count = typeof res.count === "number" ? res.count : undefined;
+      return {
+        label: count !== undefined ? `Searched restaurants (${count} found)` : "Searched restaurants",
+      };
+    }
+    case "get_menu": {
+      const rest = res.restaurant as { name?: string } | undefined;
+      const target = rest?.name || (typeof args.restaurant_id === "string" ? args.restaurant_id : "restaurant");
+      if (tc.status !== "ok") return { label: `Couldn't open menu for ${target}`, reason: errMessage };
+      return { label: `Checked menu for ${target}` };
+    }
+    case "add_to_cart": {
+      const items = Array.isArray(res.items) ? (res.items as { dish_id?: string; name?: string }[]) : [];
+      const dishId = typeof args.dish_id === "string" ? args.dish_id : "";
+      const matched = items.find((item) => item.dish_id === dishId);
+      const dishName = matched?.name || dishId || "item";
+      if (tc.status !== "ok") {
+        return { label: `Couldn't add ${dishName} to cart`, reason: errMessage };
+      }
+      return { label: `Added ${dishName} to cart` };
+    }
+    case "view_cart": {
+      if (tc.status !== "ok") return { label: "Couldn't check cart", reason: errMessage };
+      const count = typeof res.item_count === "number" ? res.item_count : 0;
+      return { label: `Checked cart (${count} ${count === 1 ? "item" : "items"})` };
+    }
+    case "preview_order": {
+      if (tc.status !== "ok") return { label: "Couldn't prepare order preview", reason: errMessage };
+      const total = typeof res.total_amount === "number" ? ` (₹${res.total_amount})` : "";
+      return { label: `Prepared order preview${total}` };
+    }
+    case "place_order": {
+      if (tc.status === "blocked") {
+        return { label: "Blocked placing order", reason: errMessage || "Waiting for your confirmation" };
+      }
+      if (tc.status !== "ok") return { label: "Couldn't place order", reason: errMessage };
+      const orderId = typeof res.id === "string" ? ` #${res.id}` : "";
+      return { label: `Placed order${orderId}` };
+    }
+    case "track_order": {
+      if (tc.status !== "ok") return { label: "Couldn't track order", reason: errMessage };
+      const status = typeof res.status === "string" ? res.status.replaceAll("_", " ") : "";
+      return { label: status ? `Checked order status (${status})` : "Checked order status" };
+    }
+    case "cancel_order": {
+      if (tc.status !== "ok") return { label: "Couldn't cancel order", reason: errMessage };
+      const orderId = typeof res.id === "string" ? ` #${res.id}` : "";
+      return { label: `Cancelled order${orderId}` };
+    }
+    default:
+      return { label: tc.tool.replaceAll("_", " "), reason: errMessage };
+  }
 }
 
 function FormattedMessage({ text }: { text: string }) {
@@ -74,6 +137,16 @@ function FormattedMessage({ text }: { text: string }) {
           ))}
         </ol>
       );
+      continue;
+    }
+
+    if (/^#{1,3}\s+/.test(line)) {
+      blocks.push(
+        <p className="md-heading" key={`h-${i}`}>
+          {renderInline(line.replace(/^#{1,3}\s+/, ""))}
+        </p>
+      );
+      i++;
       continue;
     }
 
@@ -494,34 +567,50 @@ export default function HomePage() {
               >
                 <FormattedMessage text={m.content} />
                 {m.tool_calls && m.tool_calls.length > 0 && (
-                  <details className="tool-group">
-                    <summary className="tool-group-summary">
-                      Tool calls ({m.tool_calls.length})
-                    </summary>
-                    <div className="tool-trace">
-                      {m.tool_calls.map((tc, i) => (
-                        <details className="tool-item" key={i}>
-                          <summary>
-                            <span
-                              className={`badge ${
-                                tc.status === "ok"
-                                  ? "badge-ok"
-                                  : tc.status === "blocked"
-                                  ? "badge-blocked"
-                                  : "badge-error"
-                              }`}
-                            >
-                              {tc.status}
-                            </span>
-                            <span>{tc.tool}</span>
-                          </summary>
-                          <pre className="tool-pre">
-                            {JSON.stringify({ args: tc.args, result: tc.result }, null, 2)}
-                          </pre>
-                        </details>
-                      ))}
-                    </div>
-                  </details>
+                  <div className="tool-trace">
+                    {m.tool_calls.map((tc, i) => {
+                      const summary = summarizeToolCall(tc);
+                      return (
+                        <div className="tool-row" key={i}>
+                          <span
+                            className={`badge ${
+                              tc.status === "ok"
+                                ? "badge-ok"
+                                : tc.status === "blocked"
+                                ? "badge-blocked"
+                                : "badge-error"
+                            }`}
+                          >
+                            {tc.status === "ok"
+                              ? "✓ Done"
+                              : tc.status === "blocked"
+                              ? "Blocked"
+                              : "Failed"}
+                          </span>
+                          <span className="tool-row-text">{summary.label}</span>
+                          {summary.reason && (
+                            <div className="tool-reason">{summary.reason}</div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    <details className="dev-details">
+                      <summary className="tool-group-summary">Developer details</summary>
+                      <div className="tool-trace">
+                        {m.tool_calls.map((tc, i) => (
+                          <details className="tool-item" key={i}>
+                            <summary>
+                              <span>{tc.tool}</span>
+                              <span className="muted">({tc.status})</span>
+                            </summary>
+                            <pre className="tool-pre">
+                              {JSON.stringify({ args: tc.args, result: tc.result }, null, 2)}
+                            </pre>
+                          </details>
+                        ))}
+                      </div>
+                    </details>
+                  </div>
                 )}
               </div>
             ))}

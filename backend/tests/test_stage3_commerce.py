@@ -386,19 +386,23 @@ class Stage3CommerceTests(unittest.TestCase):
             s, upd = call("POST", f"/api/orders/{oid}/advance", headers=headers)
             self.assertEqual(s, 200)
             self.assertEqual(upd["status"], expected)
-
-        # Cannot cancel once OUT_FOR_DELIVERY
-        s_c, d_c = call("POST", f"/api/orders/{oid}/cancel", headers=headers)
-        self.assertEqual((s_c, d_c["detail"]["code"]), (409, "cannot_cancel"))
+            self.assertTrue(upd["can_cancel"])
 
         s_del, upd = call("POST", f"/api/orders/{oid}/advance", headers=headers)
         self.assertEqual(s_del, 200)
         self.assertEqual(upd["status"], "DELIVERED")
+        self.assertFalse(upd["can_cancel"])
 
-        # Fresh order can be cancelled while PLACED
+        # Cannot cancel once DELIVERED
+        s_c, d_c = call("POST", f"/api/orders/{oid}/cancel", headers=headers)
+        self.assertEqual((s_c, d_c["detail"]["code"]), (409, "cannot_cancel"))
+
+        # Order can be cancelled while OUT_FOR_DELIVERY (in progress)
         call("POST", "/api/cart/items", {"dish_id": "D0001"}, headers=headers)
         conf2 = call("POST", "/api/orders/preview", headers=headers)[1]["confirmation_id"]
         oid2 = call("POST", "/api/orders", {"confirmation_id": conf2}, headers=headers)[1]["id"]
+        for _ in range(3):
+            call("POST", f"/api/orders/{oid2}/advance", headers=headers)
         s_ok, cancelled = call("POST", f"/api/orders/{oid2}/cancel", headers=headers)
         self.assertEqual(s_ok, 200)
         self.assertEqual(cancelled["status"], "CANCELLED")

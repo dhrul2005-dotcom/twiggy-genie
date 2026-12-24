@@ -286,10 +286,37 @@ textarea {
   border: 1px solid var(--border);
 }
 
-.tool-group {
-  margin-top: 8px;
-  border-top: 1px dashed var(--border);
-  padding-top: 6px;
+.tool-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+}
+
+.tool-row-text {
+  font-weight: 600;
+}
+
+.tool-reason {
+  width: 100%;
+  font-size: 0.78rem;
+  color: var(--err-text);
+  padding-left: 2px;
+}
+
+.dev-details {
+  margin-top: 2px;
+  padding-top: 4px;
+}
+
+.md-heading {
+  margin: 4px 0;
+  font-weight: 700;
 }
 
 .tool-group-summary {

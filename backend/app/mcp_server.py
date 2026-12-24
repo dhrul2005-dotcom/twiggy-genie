@@ -388,7 +388,7 @@ def track_order(order_id: str) -> OrderOut:
 
 @mcp.tool(
     name="cancel_order",
-    description="Cancel an order belonging to the authenticated user if it is still PLACED, ACCEPTED, or PREPARING.",
+    description="Cancel an order belonging to the authenticated user if it has not been delivered yet.",
 )
 def cancel_order(order_id: str) -> OrderOut:
     data = _run_for_current_user(lambda db, user: svc_cancel_order(db, user, order_id))
