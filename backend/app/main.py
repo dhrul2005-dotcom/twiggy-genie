@@ -1,0 +1,26 @@
+from fastapi import Depends, FastAPI
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import Dish, Restaurant
+
+app = FastAPI(title="Twiggy Genie API", version="0.1.0")
+
+
+@app.get("/")
+def root() -> dict[str, str]:
+    return {"service": "twiggy-genie", "status": "ok"}
+
+
+@app.get("/health")
+def health(db: Session = Depends(get_db)) -> dict[str, object]:
+    db.execute(text("SELECT 1"))
+    restaurant_count = db.scalar(select(func.count()).select_from(Restaurant)) or 0
+    dish_count = db.scalar(select(func.count()).select_from(Dish)) or 0
+    return {
+        "status": "ok",
+        "database": "connected",
+        "restaurants": restaurant_count,
+        "dishes": dish_count,
+    }
