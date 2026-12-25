@@ -100,3 +100,25 @@ The run was resumed after database and AI service errors.
 Known failure: intent #5. Genie did not warn or ask again for an order above ₹2,000.
 We added a warning in code, but the re-run still failed. The backend still requires
 an extra confirmation before placing such an order.
+
+## Live links
+- Website: https://twiggy-genie-sandy-beta.vercel.app
+- MCP: https://twiggy-genie-api-xj4h.onrender.com/mcp
+
+## Test login (demo only)
+Email: YOUR-DEMO-EMAIL
+Password: YOUR-DEMO-PASSWORD
+
+## Known limitations
+- Replies can be slow, and the first one may take about a minute.
+- Broad requests can reach the tool-call limit.
+- A cart holds food from one restaurant only.
+- The free AI service can sometimes be busy.
+
+## Feature status
+Done: M1 to M6, visible tool calls
+Not done: streaming, preference memory, live push tracking, bonus features
+
+## AI usage log
+AI tools wrote most of the code (Antigravity). Claude helped with planning,
+setup and fixes. I ran the commands, tested and deployed the project.
