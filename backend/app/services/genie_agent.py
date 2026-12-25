@@ -401,6 +401,10 @@ async def run_genie_chat(
                             }
                         )
 
+                    if "Your cart already has items from" in str(fn_response_parts):
+                        new_pending_preview = None
+                        reply_text = "Your cart has food from another restaurant. Should I replace it? Say yes to replace, or no to keep it."
+                        break
                     contents.append({"role": "user", "parts": fn_response_parts})
                 else:
                     reply_text = "I made several tool calls — let me know how you'd like to proceed."
