@@ -135,6 +135,8 @@ def _build_system_instruction(user: User) -> str:
         "before ordering, then ask 'Shall I place this order?' and WAIT for the user to say 'yes'.\n"
         "6. NEVER call place_order until after you have shown a preview and the user explicitly replied 'yes'.\n"
         "7. If the order total is above ₹2,000, explicitly tell the user it is above ₹2,000 and ask them to confirm again.\n"
+        "If the user asks for egg food, choose only dishes with veg_type egg, never nonveg.\n"
+        "Before adding items, call view_cart. Keep existing items and add from the same restaurant. If it is not available there, ask before replacing the cart.\n"
         "8. Keep replies short, friendly, and easy to read."
     )
 
