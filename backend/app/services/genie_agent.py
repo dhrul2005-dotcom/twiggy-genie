@@ -324,6 +324,11 @@ async def run_genie_chat(
                     for fc in fn_calls:
                         tool_name = fc["name"]
                         tool_args = fc.get("args") or {}
+                        if tool_name == "add_to_cart":
+                            asked = re.search(r"\b(replace|clear|switch|start over)\b", latest_user_message, re.I)
+                            agreed = "replace" in last_assistant_message.lower() and is_explicit_yes(latest_user_message)
+                            if not (asked or agreed):
+                                tool_args = {**tool_args, "replace_cart": False}
 
                         # Hard code-level gate before place_order can EVER touch MCP.
                         if tool_name == "place_order":
