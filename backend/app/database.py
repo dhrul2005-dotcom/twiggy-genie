@@ -13,6 +13,7 @@ class Base(DeclarativeBase):
 engine = create_engine(
     get_database_url(),
     pool_pre_ping=True,
+    pool_recycle=240,  # Recycle connections every 4 min (before Neon idle close)
 )
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)

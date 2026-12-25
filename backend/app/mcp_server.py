@@ -8,6 +8,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import DisconnectionError, InterfaceError, OperationalError
 from sqlalchemy.orm import Session
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -203,22 +204,59 @@ def _raise_tool_error(exc: CommerceError) -> None:
     raise ToolError(json.dumps(payload)) from exc
 
 
-def _run_for_current_user(fn: Callable[[Session, User], dict[str, Any]]) -> dict[str, Any]:
+def get_session_factory() -> Callable[[], Session]:
+    return _session_factory
+
+
+def is_db_connection_error(exc: Exception) -> bool:
+    if isinstance(exc, (DisconnectionError, InterfaceError)):
+        return True
+    if isinstance(exc, OperationalError):
+        msg = str(exc).lower()
+        return any(
+            marker in msg
+            for marker in (
+                "server closed the connection",
+                "connection closed",
+                "connection reset",
+                "broken pipe",
+                "ssl connection has been closed",
+                "terminating connection",
+                "eof detected",
+            )
+        )
+    return False
+
+
+def _run_for_current_user(
+    fn: Callable[[Session, User], dict[str, Any]],
+    *,
+    retry_on_disconnect: bool = False,
+) -> dict[str, Any]:
     user_id = _current_user_id.get()
     if not user_id:
         raise ToolError(
             json.dumps({"code": "unauthorized", "message": "Missing authenticated user."})
         )
-    with _session_factory() as db:
-        user = db.get(User, user_id)
-        if user is None:
-            raise ToolError(
-                json.dumps({"code": "unauthorized", "message": "Authenticated user not found."})
-            )
+    attempts = 2 if retry_on_disconnect else 1
+    for attempt in range(attempts):
         try:
-            return fn(db, user)
-        except CommerceError as exc:
-            _raise_tool_error(exc)
+            with _session_factory() as db:
+                user = db.get(User, user_id)
+                if user is None:
+                    raise ToolError(
+                        json.dumps({"code": "unauthorized", "message": "Authenticated user not found."})
+                    )
+                try:
+                    return fn(db, user)
+                except CommerceError as exc:
+                    _raise_tool_error(exc)
+        except Exception as exc:
+            if retry_on_disconnect and attempt == 0 and is_db_connection_error(exc):
+                # Safe read tool only: retry once with a fresh DB connection.
+                continue
+            raise
+    raise ToolError(json.dumps({"code": "db_error", "message": "Database temporarily unavailable."}))
 
 
 mcp = FastMCP(
@@ -273,7 +311,8 @@ def search_restaurants(
             max_spice=max_spice,
             open_only=open_only,
             limit=limit,
-        )
+        ),
+        retry_on_disconnect=True,
     )
     return SearchRestaurantsOut.model_validate(data)
 
@@ -303,7 +342,8 @@ def get_menu(
             min_spice=min_spice,
             max_spice=max_spice,
             query=query,
-        )
+        ),
+        retry_on_disconnect=True,
     )
     return MenuOut.model_validate(data)
 
@@ -338,7 +378,10 @@ def add_to_cart(
     description="View the authenticated user's current cart, total, ETA, budget status, and any safety issues.",
 )
 def view_cart() -> CartOut:
-    data = _run_for_current_user(lambda db, user: svc_view_cart(db, user))
+    data = _run_for_current_user(
+        lambda db, user: svc_view_cart(db, user),
+        retry_on_disconnect=True,
+    )
     return CartOut.model_validate(data)
 
 
@@ -382,7 +425,10 @@ def place_order(
     description="Track the live simulated status of an order belonging to the authenticated user.",
 )
 def track_order(order_id: str) -> OrderOut:
-    data = _run_for_current_user(lambda db, user: svc_track_order(db, user, order_id))
+    data = _run_for_current_user(
+        lambda db, user: svc_track_order(db, user, order_id),
+        retry_on_disconnect=True,
+    )
     return OrderOut.model_validate(data)
 
 
@@ -446,18 +492,26 @@ class BearerAuthMCPApp:
 
     @staticmethod
     def _authenticate_token(raw_token: str) -> str | None:
-        with _session_factory() as db:
-            token_row = db.get(AuthToken, hash_token(raw_token))
-            if token_row is None:
-                return None
-            if token_row.expires_at is not None:
-                expires_at = token_row.expires_at
-                if expires_at.tzinfo is None:
-                    expires_at = expires_at.replace(tzinfo=timezone.utc)
-                if expires_at <= datetime.now(timezone.utc):
-                    return None
-            user = db.get(User, token_row.user_id)
-            return user.id if user is not None else None
+        token_hash = hash_token(raw_token)
+        for attempt in range(2):
+            try:
+                with _session_factory() as db:
+                    token_row = db.get(AuthToken, token_hash)
+                    if token_row is None:
+                        return None
+                    if token_row.expires_at is not None:
+                        expires_at = token_row.expires_at
+                        if expires_at.tzinfo is None:
+                            expires_at = expires_at.replace(tzinfo=timezone.utc)
+                        if expires_at <= datetime.now(timezone.utc):
+                            return None
+                    user = db.get(User, token_row.user_id)
+                    return user.id if user is not None else None
+            except Exception as exc:
+                if attempt == 0 and is_db_connection_error(exc):
+                    continue
+                raise
+        return None
 
 
 mcp_http_app = mcp.streamable_http_app()

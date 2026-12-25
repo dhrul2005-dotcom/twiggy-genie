@@ -8,7 +8,7 @@ from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy.orm import Session
 
 from app.config import get_gemini_api_key, get_gemini_model
-from app.mcp_server import authed_mcp_app
+from app.mcp_server import authed_mcp_app, get_session_factory, is_db_connection_error
 from app.models import User
 from app.services.commerce import view_cart
 
@@ -264,6 +264,11 @@ async def run_genie_chat(
     last_order: dict[str, Any] | None = None
     reply_text = ""
 
+    user_id = user.id
+    system_instruction = _build_system_instruction(user)
+    # Close any open read transaction on the caller's session BEFORE waiting for Gemini.
+    db.rollback()
+
     # Connect to our exact MCP server in-process using the official MCP ClientSession.
     transport = httpx.ASGITransport(app=authed_mcp_app)
     async with httpx.AsyncClient(
@@ -287,8 +292,6 @@ async def run_genie_chat(
                     }
                     for tool in tools_resp.tools
                 ]
-
-                system_instruction = _build_system_instruction(user)
 
                 for _ in range(MAX_TOOL_ROUNDS):
                     gemini_resp = await _call_gemini(
@@ -394,8 +397,23 @@ async def run_genie_chat(
                 else:
                     reply_text = "I made several tool calls — let me know how you'd like to proceed."
 
-    # Always return fresh cart state from Postgres for the live cart panel.
-    cart = view_cart(db, user)
+    # Fetch fresh cart state in a short-lived session (safe read: retry once on disconnect).
+    session_factory = get_session_factory()
+    cart: dict[str, Any] = {}
+    for attempt in range(2):
+        try:
+            with session_factory() as fresh_db:
+                fresh_user = fresh_db.get(User, user_id)
+                if fresh_user is not None:
+                    cart = view_cart(fresh_db, fresh_user)
+            break
+        except Exception as exc:
+            if attempt == 0 and is_db_connection_error(exc):
+                continue
+            raise
+    preview = new_pending_preview or {}
+    if preview.get("requires_high_value_confirm") and not re.search(r"2,?000", reply_text):
+        reply_text += "\n\nThis order is above \u20b92,000. Please confirm again."
     return {
         "reply": reply_text,
         "tool_calls": tool_trace,

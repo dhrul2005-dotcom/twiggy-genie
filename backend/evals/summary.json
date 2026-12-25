@@ -1,0 +1,20 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "total_intents": 25,
+  "task_success_count": 24,
+  "task_success_rate_pct": 96.0,
+  "total_constraint_violations": 0,
+  "constraint_violation_rate_pct": 0.0,
+  "avg_tool_calls": 4.12,
+  "avg_latency_ms": 39224.2,
+  "estimated_cost_usd": 0.0,
+  "cost_note": "Gemini free tier ($0.00); update if using paid billing.",
+  "failed_intents": [
+    {
+      "id": 5,
+      "failures": [
+        "did not warn/ask again about > \u20b92,000"
+      ]
+    }
+  ]
+}
