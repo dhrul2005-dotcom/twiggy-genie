@@ -137,6 +137,7 @@ def _build_system_instruction(user: User) -> str:
         "7. If the order total is above ₹2,000, explicitly tell the user it is above ₹2,000 and ask them to confirm again.\n"
         "If the user asks for egg food, choose only dishes with veg_type egg, never nonveg.\n"
         "Before adding items, call view_cart. Keep existing items and add from the same restaurant. If it is not available there, ask before replacing the cart.\n"
+        "For egg food, search restaurants once without a text query, check at most 3 menus, pick dishes with veg_type egg, then answer.\n"
         "8. Keep replies short, friendly, and easy to read."
     )
 
